@@ -19,113 +19,6 @@ struct beans {
 
 static M5Canvas sprite(&M5.M5Ink);
 
-static bool isPanelM09 = true;
-
-void waitEpdBusyPin(bool busyLevel, uint32_t timeoutMs = 3000) {
-  delay(30);
-  uint32_t start = millis();
-  while ((digitalRead(INK_SPI_BUSY) == (busyLevel ? HIGH : LOW)) &&
-         (millis() - start < timeoutMs)) {
-    delay(5);
-  }
-}
-
-void setFullWindowD67() {
-  M5.M5Ink.writeCommand(0x44);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeData(24);
-  M5.M5Ink.writeCommand(0x45);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeData(199);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeCommand(0x4E);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeCommand(0x4F);
-  M5.M5Ink.writeData(0x00);
-  M5.M5Ink.writeData(0x00);
-}
-
-void writeCmdDataM09(uint8_t cmd, const uint8_t *buf, size_t len) {
-  M5.M5Ink.startWrite();
-  M5.M5Ink.writeCommand(cmd);
-  for (size_t i = 0; i < len; i++) {
-    M5.M5Ink.writeData(buf[i]);
-  }
-  M5.M5Ink.endWrite();
-}
-
-void clearScreenBlackWhite() {
-  M5.M5Ink.waitDisplay();
-
-  if (isPanelM09) {
-    // GDEW0154M09 (WFT0154CZB3 / UC8151D):
-    // OTPフルリフレッシュLUTへ切り替え、M5GFX自身のfillScreenで全黒→全白転送を行う
-    static constexpr uint8_t kOtpLutMode[] = {0xDF, 0x0E};
-    static constexpr uint8_t kRegLutMode[] = {0xFF, 0x0E};
-
-    M5.M5Ink.setAutoDisplay(true);
-    writeCmdDataM09(0x00, kOtpLutMode, sizeof(kOtpLutMode));
-
-    M5.M5Ink.fillScreen(TFT_BLACK);
-    waitEpdBusyPin(false, 3000);
-    delay(200);
-
-    M5.M5Ink.fillScreen(TFT_WHITE);
-    waitEpdBusyPin(false, 3000);
-
-    // 高速レジスタLUTに戻してからspriteを描画
-    writeCmdDataM09(0x00, kRegLutMode, sizeof(kRegLutMode));
-  } else {
-    constexpr int kPanelBytes = (200 * 200) / 8; // 5000 bytes
-    // M5GFX内部バッファを画面更新なしで白に同期しておく
-    M5.M5Ink.setAutoDisplay(false);
-    M5.M5Ink.fillScreen(TFT_WHITE);
-    // GDEW0154D67 (SSD1681): Mode 1 フルリフレッシュで全黒→全白駆動
-    M5.M5Ink.startWrite();
-    setFullWindowD67();
-    M5.M5Ink.writeCommand(0x24);
-    for (int i = 0; i < kPanelBytes; i++) {
-      M5.M5Ink.writeData(0x00);
-    }
-    M5.M5Ink.writeCommand(0x22);
-    M5.M5Ink.writeData(0x14); // DISPLAY Mode 1 (full refresh -> 全黒)
-    M5.M5Ink.writeCommand(0x20);
-    M5.M5Ink.endWrite();
-    waitEpdBusyPin(true, 3000);
-    delay(300);
-
-    M5.M5Ink.startWrite();
-    setFullWindowD67();
-    M5.M5Ink.writeCommand(0x24);
-    for (int i = 0; i < kPanelBytes; i++) {
-      M5.M5Ink.writeData(0xFF);
-    }
-    M5.M5Ink.writeCommand(0x22);
-    M5.M5Ink.writeData(0x14); // DISPLAY Mode 1 (full refresh -> 全白)
-    M5.M5Ink.writeCommand(0x20);
-    M5.M5Ink.endWrite();
-    waitEpdBusyPin(true, 3000);
-
-    // Mode 2(0x1C)のピンポン両バッファを全白(0xFF)に同期させる（白→白なので画面変化なし）
-    for (int pass = 0; pass < 2; pass++) {
-      M5.M5Ink.startWrite();
-      setFullWindowD67();
-      M5.M5Ink.writeCommand(0x24);
-      for (int i = 0; i < kPanelBytes; i++) {
-        M5.M5Ink.writeData(0xFF);
-      }
-      M5.M5Ink.writeCommand(0x22);
-      M5.M5Ink.writeData(0x1C);
-      M5.M5Ink.writeCommand(0x20);
-      M5.M5Ink.endWrite();
-      waitEpdBusyPin(true, 3000);
-    }
-  }
-
-  M5.M5Ink.setAutoDisplay(true);
-}
-
 void updateDisplay() {
   M5.M5Ink.waitDisplay();
   sprite.pushSprite(0, 0);
@@ -133,9 +26,20 @@ void updateDisplay() {
   M5.M5Ink.waitDisplay();
 }
 
+void clearScreenBlackWhite() {
+  // sprite.clear(TFT_BLACK);
+  for (int i = 0; i <= 9; i++) {
+    sprite.fillRect(0, 0 + i * 20, 200, 20, TFT_BLACK);
+    updateDisplay();
+  }
+  for (int i = 0; i <= 9; i++) {
+    sprite.fillRect(0, 0 + i * 20, 200, 20, TFT_WHITE);
+    updateDisplay();
+  }
+}
+
 void showErrorMessage(const char *msg) {
   clearScreenBlackWhite();
-  sprite.clear(TFT_WHITE);
   sprite.setCursor(0, 0);
   sprite.setFont(&fonts::lgfxJapanGothicP_20);
   sprite.setTextSize(1);
@@ -146,9 +50,9 @@ void showErrorMessage(const char *msg) {
 
 void makeSprite() {
   clearScreenBlackWhite();
-  sprite.clear(TFT_WHITE);
-  // 二酸化炭素表示
   sprite.setCursor(0, 0);
+
+  // 二酸化炭素表示
   sprite.setTextColor(TFT_BLACK, TFT_WHITE);
   sprite.setFont(&fonts::Font7);
   sprite.setTextSize(1.5);
@@ -250,15 +154,7 @@ void setup() {
   Serial.flush();
   Serial.end();
   Serial.begin(115200, SERIAL_8N1, RX, TX);
-  // M09/D67どちらのパネルでも自動反転を無効にし、黒→白塗りつぶしをそのまま反映させる
-  M5.M5Ink.setEpdMode(epd_mode_t::epd_fastest);
   M5.M5Ink.invertDisplay(false);
-  delay(1000);
-  M5.M5Ink.waitDisplay();
-  while (M5.M5Ink.displayBusy()) {
-    delay(10);
-  }
-  isPanelM09 = (digitalRead(INK_SPI_BUSY) == HIGH);
   // スプライト作成
   sprite.setColorDepth(1);
   sprite.createSprite(200, 200);
@@ -295,7 +191,6 @@ void setup() {
     const uint16_t FRC = 420; // FRCのターゲット値 (ppm)
     Serial.println("calibration start");
     clearScreenBlackWhite();
-    sprite.clear(TFT_WHITE);
     sprite.setCursor(0, 0);
     sprite.setFont(&fonts::lgfxJapanGothicP_20);
     sprite.setTextSize(1);
@@ -322,7 +217,6 @@ void setup() {
     // FRC実行（失敗時はerror!=0またはcorrection==0xFFFF）
     error = scd4x.performForcedRecalibration(FRC, correction);
     clearScreenBlackWhite();
-    sprite.clear(TFT_WHITE);
     sprite.setCursor(0, 0);
     sprite.setFont(&fonts::lgfxJapanGothicP_20);
     sprite.setTextSize(1);
